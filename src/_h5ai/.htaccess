@@ -7,6 +7,7 @@
 DirectoryIndex disabled
 FileETag None
 ServerSignature Off
+LimitRequestBody 1048576
 
 # Apache < 2.3
 <IfModule !mod_authz_core.c>
@@ -21,9 +22,11 @@ ServerSignature Off
 </IfModule>
 
 <IfModule mod_headers.c>
-    Header set X-Content-Type-Options "nosniff"
-    Header unset ETag
-    Header unset X-Powered-By
+    Header always set Cross-Origin-Resource-Policy "same-origin"
+    Header always set Referrer-Policy "same-origin"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always unset ETag
+    Header always unset X-Powered-By
 </IfModule>
 
 <IfModule mod_autoindex.c>

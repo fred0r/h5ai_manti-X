@@ -13,8 +13,13 @@ A HTTP web server index for Apache httpd, lighttpd, and nginx.
   preprocessed to work correctly!
 * Find detailed install instructions on the [wiki][wiki].
 * For bug reports and feature requests please use [issues][github-issues].
-* Requires at least **PHP 7.0.0+**
-* Tested with **PHP 8.4.0** and **nginx**
+* Requires **PHP 8.2+**
+* Tested with **PHP 8.4**, nginx, Apache httpd, and lighttpd configuration validation
+* Use the hardened [server configuration examples](docs/server-configs/README.md); only
+  `_h5ai/public` should be web-accessible
+
+For the security model, deployment cautions, and remaining risks around optional
+media processors, read [SECURITY.md](SECURITY.md).
 
 
 ## Build

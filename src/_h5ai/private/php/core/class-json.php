@@ -14,8 +14,12 @@ class Json {
     }
 
     public static function save($path, $obj) {
-        $json = json_encode($obj);
-        return file_put_contents($path, $json) !== false;
+        $json = json_encode($obj, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES);
+        $saved = $json !== false && file_put_contents($path, $json, LOCK_EX) !== false;
+        if ($saved) {
+            @chmod($path, 0600);
+        }
+        return $saved;
     }
 
     private static function decode($json) {

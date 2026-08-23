@@ -1,5 +1,9 @@
 const {each, dom} = require('./util');
 const XHR = global.window.XMLHttpRequest;
+const csrfMeta = global.window.document.querySelector('meta[name="h5ai-csrf-token"]');
+const csrfToken = csrfMeta ? csrfMeta.getAttribute('content') : '';
+
+const addRequestToken = data => Object.assign({}, data, {_csrf: csrfToken});
 
 const request = data => {
     return new Promise(resolve => {
@@ -17,14 +21,14 @@ const request = data => {
         xhr.open('POST', '?', true);
         xhr.onreadystatechange = on_ready_state_change;
         xhr.setRequestHeader('Content-Type', 'application/json;charset=utf-8');
-        xhr.send(JSON.stringify(data));
+        xhr.send(JSON.stringify(addRequestToken(data)));
     });
 };
 
 const formRequest = data => {
     const $form = dom('<form method="post" action="?" style="display:none;"/>');
 
-    each(data, (val, key) => {
+    each(addRequestToken(data), (val, key) => {
         dom('<input type="hidden"/>')
             .attr('name', key)
             .attr('value', val)

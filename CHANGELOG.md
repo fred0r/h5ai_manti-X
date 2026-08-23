@@ -1,6 +1,20 @@
 # Changelog
 
 
+## v0.34.0 - *2026-08-23*
+
+* Require PHP 8.2 or newer
+* Confine API paths and symlinks to the configured document root
+* Sanitize Markdown previews and custom header/footer HTML
+* Escape fallback directory listings
+* Add CSRF protection, hardened session cookies, response security headers, and login throttling
+* Bound search recursion, archive generation, image decoding, and external thumbnail processes
+* Run archive and media tools without a shell where possible
+* Harden archive filenames, tar output, thumbnail cache permissions, and SQLite queries
+* Add modern nginx, Apache httpd, and lighttpd configuration examples
+* Refresh the npm lockfile and remove known dependency advisories
+
+
 ## v0.32.0 - *2025-08-18*
 
 * Update README.md

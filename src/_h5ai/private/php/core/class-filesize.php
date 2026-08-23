@@ -25,7 +25,11 @@ class Filesize {
     private function read_dir($path) {
         $paths = [];
         if (is_dir($path)) {
-            foreach (scandir($path) as $name) {
+            $names = @scandir($path);
+            if (!is_array($names)) {
+                return $paths;
+            }
+            foreach ($names as $name) {
                 if ($name !== '.' && $name !== '..') {
                     $paths[] = $path . '/' . $name;
                 }
@@ -35,31 +39,48 @@ class Filesize {
     }
 
     private function php_filesize($path, $recursive = false) {
+        $visited = [];
+        return $this->php_filesize_recursive($path, $recursive, $visited);
+    }
+
+    private function php_filesize_recursive($path, $recursive, &$visited) {
         // if (PHP_INT_SIZE < 8) {
         // }
+        if (is_link($path)) {
+            return 0;
+        }
+
         $size = @filesize($path);
 
         if (!is_dir($path) || !$recursive) {
             return $size;
         }
 
+        $real_path = realpath($path);
+        if ($real_path === false || isset($visited[$real_path])) {
+            return 0;
+        }
+        $visited[$real_path] = true;
+
         foreach ($this->read_dir($path) as $p) {
-            $size += $this->php_filesize($p, true);
+            $child_size = $this->php_filesize_recursive($p, true, $visited);
+            if ($child_size !== false) {
+                $size += $child_size;
+            }
         }
         return $size;
     }
 
 
     private function exec($cmdv) {
-        $cmd = implode(' ', array_map('escapeshellarg', $cmdv));
-        $lines = [];
-        $rc = null;
-        exec($cmd, $lines, $rc);
-        return $lines;
+        $output = '';
+        $error = '';
+        $rc = Util::proc_open_cmdv($cmdv, $output, $error, 30, 1048576);
+        return $rc === 0 ? preg_split('/\r?\n/', trim($output)) : [];
     }
 
     private function exec_du_all($paths) {
-        $cmdv = array_merge(['du', '-sbL'], $paths);
+        $cmdv = array_merge(['du', '-sb', '--'], $paths);
         $lines = $this->exec($cmdv);
 
         $sizes = [];
@@ -74,7 +95,7 @@ class Filesize {
 
     private function exec_du($path) {
         $sizes = $this->exec_du_all([$path]);
-        return $sizes[$path];
+        return $sizes[$path] ?? null;
     }
 
 
@@ -85,7 +106,10 @@ class Filesize {
 
         if (is_dir($path) && $withFoldersize) {
             if ($withDu) {
-                return $this->exec_du($path);
+                $size = $this->exec_du($path);
+                if ($size !== null) {
+                    return $size;
+                }
             }
 
             return $this->php_filesize($path, true);

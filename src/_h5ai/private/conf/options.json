@@ -2,8 +2,9 @@
     /*
     Password hash.
 
-    SHA512 hash of the info page password, the preset password is the empty string.
-    Online hash generator: http://md5hashing.net/hashing/sha512
+    Password hash for the diagnostics page. Generate a modern hash with PHP's
+    password_hash() function. Legacy 128-character SHA-512 hashes remain accepted.
+    The preset empty-password hash intentionally does not permit administrator login.
     */
     "passhash": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
 
@@ -22,7 +23,7 @@
     "resources": {
         "scripts": [],
         "styles": [
-            "//fonts.googleapis.com/css?family=Ubuntu:300,400,700%7CUbuntu+Mono:400,700"
+            "https://fonts.googleapis.com/css?family=Ubuntu:300,400,700%7CUbuntu+Mono:400,700"
         ]
     },
 
@@ -109,13 +110,13 @@
     The file's content will be placed inside a <div/> tag above/below the main content.
     If a file's extension is ".md" instead of ".html" its content will be interpreted as markdown.
 
-    - stopSearchingAtRoot: boolean, only search for header and footer files until the web root
-        directory. if `false`, will search for header/footer up the entire directory structure,
-        even above the web root
+    - stopSearchingAtRoot: retained for compatibility. Searches are always confined to the web root.
+    - maxBytes: maximum bytes loaded from one header or footer file
     */
     "custom": {
         "enabled": true,
-        "stopSearchingAtRoot": true
+        "stopSearchingAtRoot": true,
+        "maxBytes": 1048576
     },
 
     /*
@@ -128,12 +129,18 @@
         "shell-zip" uses the "zip" command line tool to create a zip archive. "zip" must be installed (apt install zip).
     - packageName: string, basename of the download package, null for current filename or foldername
     - alwaysVisible: boolean, always show download button (defaults to download the current folder)
+    - maxEntries: number, maximum files and directories in one archive
+    - maxBytes: number, maximum total uncompressed file bytes in one archive
+    - processTimeout: maximum seconds allowed for archive generation
     */
     "download": {
         "enabled": true,
         "type": "shell-zip",
         "packageName": null,
-        "alwaysVisible": false
+        "alwaysVisible": false,
+        "maxEntries": 10000,
+        "maxBytes": 5368709120,
+        "processTimeout": 300
     },
 
     /*
@@ -148,6 +155,10 @@
     - advanced: boolean, use advanced pattern parsing
     - debounceTime: number, debounce wait time in milliseconds
     - ignorecase: boolean, ignore case
+    - maxDepth: maximum recursive directory depth
+    - maxResults: maximum matches returned
+    - maxScannedEntries: maximum directory entries inspected per request
+    - maxPatternLength: maximum regular-expression pattern length
     */
     "filter": {
         "enabled": true,
@@ -163,7 +174,7 @@
     also adds the sizes for the actual folder files.
 
     - type: string, "php" (sloooow) or "shell-du" (sloow)
-        "shell-du" must be installed (apt install shell-du).
+        "shell-du" requires the standard `du` command (provided by coreutils on Linux).
     */
     "foldersize": {
         "enabled": true,
@@ -256,9 +267,11 @@
       3: syntax highlighting
 
     - styles: dict string to int, maps types to styles
+    - maxBytes: maximum text file size loaded into the browser preview
     */
     "preview-txt": {
         "enabled": true,
+        "maxBytes": 5242880,
         "styles": {
             "txt": 1,
             "txt-authors": 1,
@@ -316,7 +329,11 @@
         "enabled": true,
         "advanced": true,
         "debounceTime": 300,
-        "ignorecase": true
+        "ignorecase": true,
+        "maxDepth": 32,
+        "maxResults": 1000,
+        "maxScannedEntries": 100000,
+        "maxPatternLength": 256
     },
 
     /*
@@ -366,6 +383,12 @@
     - exif: boolean, use included EXIF thumbs if possible
     - chunksize: int, number of thumbs per request
     - blocklist: array of strings, do not generate thumbnails for these types
+    - maxSourceBytes: maximum source file size accepted by thumbnail handlers
+    - maxImageBytes: maximum encoded image size passed to GD
+    - maxArchiveEntryBytes: maximum uncompressed archive entry size read into a thumbnail
+    - maxArchiveEntries: maximum number of archive records scanned for a thumbnail
+    - maxPixels: maximum decoded image pixel count
+    - processTimeout: maximum seconds for an external thumbnail command
     */
     "thumbnails": {
         "enabled": true,
@@ -378,7 +401,13 @@
         "seek": 50,
         "exif": false,
         "chunksize": 20,
-        "blocklist": []
+        "blocklist": [],
+        "maxSourceBytes": 1073741824,
+        "maxImageBytes": 67108864,
+        "maxArchiveEntryBytes": 67108864,
+        "maxArchiveEntries": 10000,
+        "maxPixels": 40000000,
+        "processTimeout": 30
     },
 
     /*

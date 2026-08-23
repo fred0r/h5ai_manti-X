@@ -11,10 +11,13 @@ class Fallback {
         if (!$path) {
             $path = $this->context->get_current_path();
         }
-        $fallback_images_href = $this->context->get_setup()->get('PUBLIC_HREF') . 'images/fallback/';
+        $fallback_images_href = Util::html_escape($this->context->get_setup()->get('PUBLIC_HREF')) . 'images/fallback/';
 
         $cache = [];
         $folder = Item::get($this->context, $path, $cache);
+        if ($folder === null || !$folder->is_folder) {
+            return '<table></table>';
+        }
         $items = $folder->get_content($cache);
         uasort($items, ['Item', 'cmp']);
 
@@ -38,10 +41,12 @@ class Fallback {
 
         foreach ($items as $item) {
             $type = $item->is_folder ? 'folder' : 'file';
+            $href = Util::html_escape($item->href);
+            $label = Util::html_escape(basename($item->path));
 
             $html .= '<tr>';
             $html .= '<td class="fb-i"><img src="' . $fallback_images_href . $type . '.png" alt="' . $type . '"/></td>';
-            $html .= '<td class="fb-n"><a href="' . $item->href . '">' . basename($item->path) . '</a></td>';
+            $html .= '<td class="fb-n"><a href="' . $href . '">' . $label . '</a></td>';
             $html .= '<td class="fb-d">' . date('Y-m-d H:i', $item->date) . '</td>';
             $html .= '<td class="fb-s">' . ($item->size !== null ? intval($item->size / 1000) . ' KB' : '' ) . '</td>';
             $html .= '</tr>';

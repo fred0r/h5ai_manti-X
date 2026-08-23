@@ -3,7 +3,7 @@ const globals = require('globals');
 
 module.exports = [
     // Ignore generated build artifacts and external packages
-    { ignores: ['build/**', 'node_modules/**'] },
+    { ignores: ['build/**', 'local/**', 'node_modules/**'] },
     js.configs.recommended,
 
     {

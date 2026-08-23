@@ -10,6 +10,7 @@ html(class='no-js', lang='en')
         title #{title}
         meta(name='description', content=title)
         meta(name='viewport', content='width=device-width, initial-scale=1')
+        <meta name="h5ai-csrf-token" content="<?= Util::html_escape($csrf_token); ?>">
         link(rel='shortcut icon', href!='<?= $public_href; ?>images/favicon/favicon-16-32.ico')
         link(rel='apple-touch-icon-precomposed', type='image/png', href!='<?= $public_href; ?>images/favicon/favicon-152.png')
         link(rel='stylesheet', href!='<?= $public_href; ?>css/styles.css')

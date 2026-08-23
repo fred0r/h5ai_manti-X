@@ -1,5 +1,6 @@
 const {dom} = require('../util');
 const config = require('../config');
+const safeHtml = require('../util/safe-html');
 const server = require('../server');
 require('../ext/theme');
 
@@ -18,8 +19,8 @@ const loginTpl =
             <span id="login">login</span>
             <span id="logout">logout</span>
             <div id="hint">
-                The preset password is the empty string, just click login.
-                Change it in '_h5ai/private/conf/options.json'.
+                Administrator diagnostics are disabled until a password hash is
+                configured in '_h5ai/private/conf/options.json'.
             </div>
         </div>`;
 const supportTpl =
@@ -42,7 +43,7 @@ const addTest = (label, info, passed, result) => {
     $test.find('.result')
         .addCls(passed ? 'passed' : 'failed')
         .text(result ? result : passed ? 'yes' : 'no');
-    $test.find('.info').html(info);
+    $test.find('.info').html(safeHtml.sanitize(info));
 };
 
 const addTests = () => {

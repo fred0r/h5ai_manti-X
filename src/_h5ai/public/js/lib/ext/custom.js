@@ -1,6 +1,5 @@
-const rawMarked = require('marked');
-const marked = (typeof rawMarked === 'function') ? rawMarked : rawMarked.parse;
 const {each, dom} = require('../util');
+const safeHtml = require('../util/safe-html');
 const server = require('../server');
 const event = require('../core/event');
 const allsettings = require('../core/settings');
@@ -19,7 +18,9 @@ const update = (data, key) => {
         // it might return 'txt-md' or similar. Accept both to be tolerant.
         const type = (data[key].type || '').toLowerCase();
         if (type === 'md' || type === 'txt-md' || type === 'markdown') {
-            content = marked(content);
+            content = safeHtml.renderMarkdown(content);
+        } else {
+            content = safeHtml.sanitize(content);
         }
         $el.html(content).show();
     } else {

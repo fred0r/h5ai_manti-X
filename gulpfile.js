@@ -1,5 +1,5 @@
 import gulp from 'gulp';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import path from 'path';
 import { deleteAsync as del } from 'del';
 import webpack from 'webpack-stream';
@@ -51,10 +51,16 @@ const WEBPACK_CFG = {
 
 let version = pkg.version;
 try {
-    const hashes = execSync(`git rev-list v${pkg.version}..HEAD`, { encoding: 'utf8' }).split(/\r?\n/).filter(x => x);
-    if (hashes.length) {
-        const counter = ('000' + hashes.length).substr(-3);
-        const hash = hashes[0].substr(0, 7);
+    const tag = `refs/tags/v${pkg.version}`;
+    execFileSync('git', ['rev-parse', '--verify', '--quiet', tag], {stdio: ['ignore', 'pipe', 'ignore']});
+    const output = execFileSync('git', ['rev-list', `v${pkg.version}..HEAD`], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore']
+    });
+    const hashes = output.split(/\r?\n/).filter(x => x);
+    if (hashes.length > 0) {
+        const counter = ('000' + hashes.length).slice(-3);
+        const hash = hashes[0].slice(0, 7);
         version += `+${counter}~${hash}`;
     }
 } catch { /* ignore error */ }
@@ -104,7 +110,10 @@ const copyJson = () => src(`${SRC}/**/conf/*.json`)
 const copyRootFiles = () => src(`${ROOT}/*.md`)
     .pipe(dest(path.join(BUILD, '_h5ai')));
 
-const copy = parallel(copyPhpAndStatic, copyJson, copyRootFiles);
+const copyDocs = () => src(`${ROOT}/docs/**`, { base: ROOT })
+    .pipe(dest(path.join(BUILD, '_h5ai')));
+
+const copy = parallel(copyPhpAndStatic, copyJson, copyRootFiles, copyDocs);
 
 const buildTests = () => src(path.join(TEST, 'index.js'))
     .pipe(webpack(WEBPACK_CFG))

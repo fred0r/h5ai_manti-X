@@ -4,62 +4,86 @@ class Archive {
     const NULL_BYTE = "\0";
 
     private static $SEGMENT_SIZE = 16777216;  // 1024 * 1024 * 16 = 16MiB
-    private static $TAR_PASSTHRU_CMD = 'cd [ROOTDIR] && tar --no-recursion -c -- [DIRS] [FILES]';
-    private static $ZIP_PASSTHRU_CMD = 'cd [ROOTDIR] && zip - -- [FILES]';
-
     private $context;
     private $base_path;
     private $dirs;
     private $files;
+    private $visited;
+    private $entry_count;
+    private $total_bytes;
+    private $max_entries;
+    private $max_bytes;
+    private $valid;
 
     public function __construct($context) {
         $this->context = $context;
     }
 
-    public function output($type, $base_href, $hrefs) {
+    public function prepare($base_href, $hrefs, $max_entries, $max_bytes) {
         $this->base_path = $this->context->to_path($base_href);
-        if (!$this->context->is_managed_path($this->base_path)) {
+        if ($this->base_path === null || !$this->context->is_managed_path($this->base_path)) {
             return false;
         }
 
         $this->dirs = [];
         $this->files = [];
+        $this->visited = [];
+        $this->entry_count = 0;
+        $this->total_bytes = 0;
+        $this->max_entries = $max_entries;
+        $this->max_bytes = $max_bytes;
+        $this->valid = true;
 
+        $selection_requested = is_array($hrefs)
+            ? count(array_filter($hrefs, fn($href) => is_string($href) && trim($href) !== '')) > 0
+            : is_string($hrefs) && trim($hrefs) !== '';
         $this->add_hrefs($hrefs);
 
-        if (count($this->dirs) === 0 && count($this->files) === 0) {
-            if ($type === 'php-tar') {
-                $this->add_dir($this->base_path, '/');
-            } else {
-                $this->add_dir($this->base_path, '.');
-            }
+        if (!$selection_requested && count($this->dirs) === 0 && count($this->files) === 0) {
+            $this->add_dir($this->base_path, '.');
         }
 
+        return $this->valid && (count($this->dirs) > 0 || count($this->files) > 0);
+    }
+
+    public function output($type, $timeout = 300) {
         if ($type === 'php-tar') {
             return $this->php_tar($this->dirs, $this->files);
         } elseif ($type === 'shell-tar') {
-            return $this->shell_cmd(Archive::$TAR_PASSTHRU_CMD);
+            return $this->shell_cmd('tar', $timeout);
         } elseif ($type === 'shell-zip') {
-            return $this->shell_cmd(Archive::$ZIP_PASSTHRU_CMD);
+            return $this->shell_cmd('zip', $timeout);
         }
         return false;
     }
 
-    private function shell_cmd($cmd) {
-        $cmd = str_replace('[ROOTDIR]', escapeshellarg($this->base_path), $cmd);
-        $cmd = str_replace('[DIRS]', count($this->dirs) ? implode(' ', array_map('escapeshellarg', $this->dirs)) : '', $cmd);
-        $cmd = str_replace('[FILES]', count($this->files) ? implode(' ', array_map('escapeshellarg', $this->files)) : '', $cmd);
-        try {
-            Util::passthru_cmd($cmd);
-        } catch (Exception $err) {
+    private function shell_cmd($type, $timeout) {
+        $cmdv = $type === 'tar'
+            ? array_merge(['tar', '--no-recursion', '-c', '--'], array_values($this->dirs), array_values($this->files))
+            : array_merge(['zip', '-', '--'], array_values($this->dirs), array_values($this->files));
+        $output = @fopen('php://output', 'wb');
+        if (!is_resource($output)) {
             return false;
         }
-        return true;
+        $error = '';
+        $max_output = $this->max_bytes + ($this->max_entries * 2048) + 1048576;
+        try {
+            $rc = Util::proc_open_cmdv($cmdv, $output, $error, $timeout, $max_output, $this->base_path);
+            if ($rc !== 0) {
+                $error = str_replace(["\r", "\n"], ' ', substr($error, 0, 4096));
+                Logger::log('archive subprocess failed', ['type' => $type, 'code' => $rc, 'error' => $error]);
+            }
+            return $rc === 0;
+        } catch (Throwable $err) {
+            return false;
+        } finally {
+            fclose($output);
+        }
     }
 
     private function php_tar($dirs, $files) {
         $filesizes = [];
-        $total_size = 512 * count($dirs);
+        $total_size = (512 * count($dirs)) + 1024;
         foreach (array_keys($files) as $real_file) {
             $size = filesize($real_file);
 
@@ -87,6 +111,8 @@ class Archive {
             }
         }
 
+        echo str_repeat(Archive::NULL_BYTE, 1024);
+
         return true;
     }
 
@@ -99,7 +125,7 @@ class Archive {
 
         $header =
             str_pad($name, 100, Archive::NULL_BYTE)  // filename [100]
-            . '0000755' . Archive::NULL_BYTE  // file mode [8]
+            . ($type === 5 ? '0000755' : '0000644') . Archive::NULL_BYTE  // file mode [8]
             . '0000000' . Archive::NULL_BYTE  // uid [8]
             . '0000000' . Archive::NULL_BYTE  // gid [8]
             . str_pad(decoct($size), 11, '0', STR_PAD_LEFT) . Archive::NULL_BYTE  // file size [12]
@@ -140,18 +166,22 @@ class Archive {
         }
 
         foreach ($hrefs as $href) {
-            if (trim($href) === '') {
+            if (!is_string($href) || trim($href) === '') {
                 continue;
             }
 
             $href = Util::normalize_path($href, false);
             $d = dirname($href);
             $n = basename($href);
+            $real_file = $this->context->to_path($href);
 
-            if ($this->context->is_managed_href($d) && !$this->context->is_hidden($n)) {
+            if ($real_file !== null && $this->context->is_managed_href($d) && !$this->context->is_hidden($n)
+                && $this->is_lexically_within_base($real_file)
+                && $this->context->is_path_within($real_file, $this->base_path)) {
 
-                $real_file = $this->context->to_path($href);
-                $archived_file = preg_replace('!^' . preg_quote(Util::normalize_path($this->base_path, true)) . '!', '', $real_file);
+                $archived_file = $real_file === $this->base_path
+                    ? '.'
+                    : ltrim(substr($real_file, strlen(Util::normalize_path($this->base_path, true))), '/');
 
                 if (is_dir($real_file)) {
                     $this->add_dir($real_file, $archived_file);
@@ -163,17 +193,42 @@ class Archive {
     }
 
     private function add_file($real_file, $archived_file) {
+        if (!$this->valid || !$this->is_lexically_within_base($real_file)
+            || !$this->context->is_path_within($real_file, $this->base_path)
+            || !$this->context->is_managed_file_path($real_file)) {
+            return;
+        }
+
+        $size = @filesize($real_file);
+        if ($size === false || !$this->reserve_entry($size)) {
+            return;
+        }
         if (is_readable($real_file)) {
             $this->files[$real_file] = $archived_file;
         }
     }
 
     private function add_dir($real_dir, $archived_dir) {
-        if ($this->context->is_managed_path($real_dir)) {
+        if (!$this->valid || !$this->is_lexically_within_base($real_dir)
+            || !$this->context->is_path_within($real_dir, $this->base_path)
+            || !$this->context->is_managed_path($real_dir)) {
+            return;
+        }
+
+        $resolved = realpath($real_dir);
+        if ($resolved === false || isset($this->visited[$resolved])) {
+            return;
+        }
+        $this->visited[$resolved] = true;
+
+        if ($this->reserve_entry(0)) {
             $this->dirs[$real_dir] = $archived_dir;
 
             $files = $this->context->read_dir($real_dir);
             foreach ($files as $file) {
+                if (!$this->valid) {
+                    break;
+                }
                 $real_file = $real_dir . '/' . $file;
                 $archived_file = $archived_dir . '/' . $file;
 
@@ -184,5 +239,22 @@ class Archive {
                 }
             }
         }
+    }
+
+    private function is_lexically_within_base($path) {
+        $path = Util::normalize_path($path, false);
+        $base = Util::normalize_path($this->base_path, false);
+        return $path === $base || str_starts_with($path, $base . '/');
+    }
+
+    private function reserve_entry($size) {
+        if (!is_int($size) || $size < 0 || $this->entry_count + 1 > $this->max_entries
+            || $size > $this->max_bytes - $this->total_bytes) {
+            $this->valid = false;
+            return false;
+        }
+        $this->entry_count += 1;
+        $this->total_bytes += $size;
+        return true;
     }
 }

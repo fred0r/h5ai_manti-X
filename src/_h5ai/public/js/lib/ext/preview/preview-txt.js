@@ -1,7 +1,6 @@
 const lolight = require('lolight');
-const rawMarked = require('marked');
-const marked = (typeof rawMarked === 'function') ? rawMarked : rawMarked.parse;
 const {keys, dom} = require('../../util');
+const safeHtml = require('../../util/safe-html');
 const allsettings = require('../../core/settings');
 const preview = require('./preview');
 
@@ -9,8 +8,10 @@ const win = global.window;
 const XHR = win.XMLHttpRequest;
 const settings = Object.assign({
     enabled: false,
+    maxBytes: 5242880,
     styles: {}
 }, allsettings['preview-txt']);
+const maxBytes = Math.max(1, Math.min(52428800, Number(settings.maxBytes) || 5242880));
 const preTpl = '<pre id="pv-content-txt"></pre>';
 const divTpl = '<div id="pv-content-txt"></div>';
 
@@ -32,10 +33,17 @@ const updateGui = () => {
 const requestTextContent = href => {
     return new Promise((resolve, reject) => {
         const xhr = new XHR();
+        let settled = false;
         const callback = () => {
-            if (xhr.readyState === XHR.DONE) {
+            if (!settled && xhr.readyState === XHR.DONE) {
+                settled = true;
                 try {
-                    resolve(xhr.responseText || '');
+                    const content = xhr.responseText || '';
+                    if (content.length > maxBytes) {
+                        reject('file exceeds preview size limit');
+                    } else {
+                        resolve(content);
+                    }
                 } catch (err) {
                     reject(String(err));
                 }
@@ -44,11 +52,27 @@ const requestTextContent = href => {
 
         xhr.open('GET', href, true);
         xhr.onreadystatechange = callback;
+        xhr.onprogress = event => {
+            if (!settled && event.loaded > maxBytes) {
+                settled = true;
+                xhr.abort();
+                reject('file exceeds preview size limit');
+            }
+        };
+        xhr.onerror = () => {
+            if (!settled) {
+                settled = true;
+                reject('request failed');
+            }
+        };
         xhr.send();
     });
 };
 
 const load = item => {
+    if (Number(item.size) > maxBytes) {
+        return Promise.resolve(dom(divTpl).text('[preview unavailable: file exceeds size limit]'));
+    }
     return requestTextContent(item.absHref)
         .catch(err => '[request failed] ' + err)
         .then(content => {
@@ -57,7 +81,7 @@ const load = item => {
             if (style === 1) {
                 return dom(preTpl).text(content);
             } else if (style === 2) {
-                return dom(divTpl).html(marked(content));
+                return dom(divTpl).html(safeHtml.renderMarkdown(content));
             } else if (style === 3) {
                 const $code = dom('<code></code>').text(content);
                 win.setTimeout(() => {

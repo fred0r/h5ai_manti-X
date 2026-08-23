@@ -27,20 +27,25 @@ class CacheDB {
             return;
         }
         if (file_exists($path)) {
-            $this->conn = new SQLite3($path);
+            $this->conn = new SQLite3($path, SQLITE3_OPEN_READWRITE);
+            $this->conn->busyTimeout(1000);
+            @chmod($path, 0600);
             return;
         }
-        $db = new SQLite3($path);
+        $db = new SQLite3($path, SQLITE3_OPEN_READWRITE | SQLITE3_OPEN_CREATE);
+        $db->busyTimeout(1000);
 
         // Record handled file types.
         $db->exec('CREATE TABLE types
  (id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
  type TEXT UNIQUE);');
 
+        $type_stmt = $db->prepare('INSERT OR IGNORE INTO types VALUES (NULL, :type);');
         foreach(Thumb::HANDLED_TYPES as $key => $array) {
             foreach($array as $type) {
-                $db->exec('INSERT OR IGNORE INTO types
- VALUES (NULL, \''. $type .'\');');
+                $type_stmt->bindValue(':type', $type, SQLITE3_TEXT);
+                $type_stmt->execute();
+                $type_stmt->reset();
             }
         }
 
@@ -55,6 +60,7 @@ class CacheDB {
  FOREIGN KEY(typeid) REFERENCES types(id)) WITHOUT ROWID;');
 
         $this->conn = $db;
+        @chmod($path, 0600);
     }
 
     public function insert($hash, $type, $error = null) {
@@ -71,14 +77,17 @@ class CacheDB {
 
         $stmt->bindValue(':id', $hash, SQLITE3_TEXT);
 
-        $typeid = $this->conn->querySingle(
-            'SELECT id FROM types WHERE type = \''. $type .'\';');
+        $type_select = $this->conn->prepare('SELECT id FROM types WHERE type = :type;');
+        $type_select->bindValue(':type', $type, SQLITE3_TEXT);
+        $type_result = $type_select->execute();
+        $type_row = $type_result ? $type_result->fetchArray(SQLITE3_NUM) : false;
+        $typeid = $type_row ? $type_row[0] : null;
         if (!$typeid) {
             // New type, then get back its index from the types table.
-            $this->conn->exec(
-                'INSERT INTO types VALUES (NULL, \''. $type .'\');');
-            $typeid = $this->conn->querySingle(
-                'SELECT id FROM types WHERE type = \''. $type .'\';');
+            $type_insert = $this->conn->prepare('INSERT INTO types VALUES (NULL, :type);');
+            $type_insert->bindValue(':type', $type, SQLITE3_TEXT);
+            $type_insert->execute();
+            $typeid = $this->conn->lastInsertRowID();
         }
         $stmt->bindValue(':typeid', $typeid, SQLITE3_INTEGER);
         $stmt->bindValue(':err', $error, SQLITE3_INTEGER);

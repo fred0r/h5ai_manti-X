@@ -1,8 +1,8 @@
 <?php
 
 define('H5AI_VERSION', '{{VERSION}}');
-define('MIN_PHP_VERSION', '7.0.0');
-define('TESTED_PHP_VERSION', '8.0.0');
+define('MIN_PHP_VERSION', '8.2.0');
+define('TESTED_PHP_VERSION', '8.4.10');
 
 if (!function_exists('version_compare') || version_compare(PHP_VERSION, MIN_PHP_VERSION, '<')) {
     header('Content-type: text/plain;charset=utf-8');

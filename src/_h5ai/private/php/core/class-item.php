@@ -13,7 +13,7 @@ class Item {
     }
 
     public static function get($context, $path, &$cache) {
-        if (!Util::starts_with($path, $context->get_setup()->get('ROOT_PATH'))) {
+        if (!is_string($path) || !$context->is_path_within_root($path)) {
             return null;
         }
 

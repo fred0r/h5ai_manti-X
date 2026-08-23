@@ -34,6 +34,10 @@ class Thumb {
     private $source_hash;
     private $thumb_path;
     private $thumb_href;
+    private $capture_data;
+    private $duration;
+    private $width;
+    private $height;
 
     public function __construct($context, $source_path, $type, $db) {
         $this->context = $context;
@@ -43,7 +47,8 @@ class Thumb {
         $this->thumbs_href = $this->setup->get('CACHE_PUB_HREF') . self::THUMB_CACHE;
         $this->source_path = $source_path;
         $this->mtime = @filemtime($this->source_path);
-        $this->type = new FileType($context, $type);
+        $known_types = array_merge(...array_values(self::HANDLED_TYPES));
+        $this->type = new FileType($context, in_array($type, $known_types, true) ? $type : 'file');
         $this->source_hash = sha1($source_path);
         $this->capture_data = false;
         $this->thumb_path = null;
@@ -71,39 +76,47 @@ class Thumb {
     
     // Check /_thumb/, if present, for a custom thumbnail for the current folder.
     private function check_custom_thumb($source_path) {
-    $supported_formats = ['png', 'jpg', 'jpeg', 'webp'];
+        $supported_formats = ['png', 'jpg', 'jpeg', 'webp'];
 
-    if (is_dir($source_path)) {
-        $thumb_dir = $source_path . '/_thumb';
-        if (is_dir($thumb_dir)) {
-            $files = @scandir($thumb_dir);
-            if ($files) {
-                foreach ($files as $file) {
-                    $extension = strtolower(pathinfo($file, PATHINFO_EXTENSION));
-                    if (in_array($extension, $supported_formats)) {
-                        return $thumb_dir . '/' . $file; // Return the path of the first valid image
+        if (is_dir($source_path)) {
+            $thumb_dir = $source_path . '/_thumb';
+            if (is_dir($thumb_dir)) {
+                $files = @scandir($thumb_dir);
+                if ($files) {
+                    foreach ($files as $file) {
+                        $extension = strtolower(pathinfo($file, PATHINFO_EXTENSION));
+                        $custom_path = $thumb_dir . '/' . $file;
+                        if (in_array($extension, $supported_formats, true)
+                            && $this->context->is_safe_thumbnail_source($custom_path)) {
+                            return $custom_path;
+                        }
                     }
                 }
             }
-        }
-    } else {
-        $fileparts = pathinfo($source_path);
-        foreach ($supported_formats as $format) {
-            $custom_path = $fileparts['dirname'] . '/_thumb/' . $fileparts['filename'] . '.' . $format;
-            if (file_exists($custom_path)) {
-                return $custom_path;
+        } else {
+            $fileparts = pathinfo($source_path);
+            foreach ($supported_formats as $format) {
+                $custom_path = $fileparts['dirname'] . '/_thumb/' . $fileparts['filename'] . '.' . $format;
+                if ($this->context->is_safe_thumbnail_source($custom_path)) {
+                    return $custom_path;
+                }
             }
         }
+        return null;
     }
-    return null;
-}
 
     public function thumb($width, $height) {
-        if (!file_exists($this->source_path)
+        $source_allowed = is_dir($this->source_path)
+            ? $this->context->is_managed_path($this->source_path)
+            : $this->context->is_managed_file_path($this->source_path);
+        if (!$source_allowed
             || Util::starts_with($this->source_path,
                 $this->setup->get('CACHE_PUB_PATH'))) {
             return null;
         }
+
+        $width = max(1, min(1000, (int)$width));
+        $height = max(1, min(1000, (int)$height));
 
         $is_directory = is_dir($this->source_path);
         $custom_thumb_source_path = $this->check_custom_thumb($this->source_path);
@@ -114,6 +127,12 @@ class Thumb {
             $this->source_hash = sha1($this->source_path);
             $this->type = new FileType($this->context, 'img');
         } else if ($is_directory) {
+            return null;
+        }
+
+        $max_source_bytes = max(1, (int)$this->context->query_option('thumbnails.maxSourceBytes', 1073741824));
+        $source_size = @filesize($this->source_path);
+        if ($source_size === false || $source_size > $max_source_bytes) {
             return null;
         }
         $name = 'thumb-' . $this->source_hash . '-' . $width . 'x' . $height . '.webp';
@@ -141,8 +160,16 @@ class Thumb {
             return $this->thumb_href($width, $height);
         }
 
-        $handlers = self::get_handlers_array(
-            self::type_to_handler($this->type->name));
+        $handler = self::type_to_handler($this->type->name);
+        if ($this->setup->get('HAS_PHP_FILEINFO')) {
+            $detected_type = $this->type->mime_to_type(Util::get_mimetype($this->source_path));
+            $detected_handler = self::type_to_handler($detected_type);
+            if ($detected_handler !== 'file') {
+                $this->type->name = $detected_type;
+                $handler = $detected_handler;
+            }
+        }
+        $handlers = self::get_handlers_array($handler);
         $thumb_href = null;
 
         /* Hopefully, the first type is the right one, but in the off chance
@@ -314,12 +341,14 @@ class Thumb {
 
     public function extract_from_archive($type) {
         /* Write one file from the archive into memory. */
+        $max_entry_bytes = max(1, (int)$this->context->query_option('thumbnails.maxArchiveEntryBytes', 67108864));
+        $max_archive_entries = max(1, (int)$this->context->query_option('thumbnails.maxArchiveEntries', 10000));
         if (($type === "ar-zip") && ($this->setup->get('HAS_PHP_ZIP'))) {
             $za = new ZipArchive();
             $err = $za->open($this->source_path, ZipArchive::RDONLY);
             $extracted = false;
             if ($err === true) { // No Error
-                for($i = 0; $i < $za->numFiles; $i++) {
+                for($i = 0; $i < min($za->numFiles, $max_archive_entries); $i++) {
                     $entry = $za->getNameIndex($i);
                     if (substr($entry, -1, 1) == '/') {
                         // is directory
@@ -329,12 +358,23 @@ class Thumb {
                     $stat = $za->statIndex($i);
                     $label =  $stat['name'];
                     $tmp = explode(".", $label);
-                    $ext = end($tmp);
+                    $ext = strtolower(end($tmp));
                     if (!empty($ext)
-                        && array_search($ext, self::IMG_EXT) !== false) {
+                        && in_array($ext, self::IMG_EXT, true)
+                        && isset($stat['size']) && $stat['size'] <= $max_entry_bytes) {
+                        $stream = $za->getStream($entry);
+                        if ($stream === false) {
+                            continue;
+                        }
                         $extracted = fopen(
                             "php://temp/maxmemory:". 2 * 1024 * 1024, 'r+');
-                        fwrite($extracted, $za->getFromIndex($i));
+                        $copied = stream_copy_to_stream($stream, $extracted, $max_entry_bytes + 1);
+                        fclose($stream);
+                        if ($copied === false || $copied > $max_entry_bytes) {
+                            fclose($extracted);
+                            $extracted = false;
+                            continue;
+                        }
                         break;
                     }
                 }
@@ -356,20 +396,31 @@ class Thumb {
             }
             $extracted = false;
             $entries = $rar->getEntries();
+            if (!is_array($entries) || count($entries) > $max_archive_entries) {
+                $rar->close();
+                throw new UnhandledArchive("Archive contains too many entries", 6);
+            }
             // TODO instead of sorting full entry paths, perhaps sort labels only?
             sort($entries, SORT_NATURAL);
             foreach ($entries as $entry) {
                 if ($entry->isDirectory()) continue;
                 $label = $entry->getName();
                 $tmp = explode(".", $label);
-                $ext = end($tmp);
-                if (!empty($ext) && array_search($ext, self::IMG_EXT) !== false) {
+                $ext = strtolower(end($tmp));
+                $unpacked_size = method_exists($entry, 'getUnpackedSize') ? $entry->getUnpackedSize() : null;
+                if (!empty($ext) && in_array($ext, self::IMG_EXT, true)
+                    && ($unpacked_size === null || $unpacked_size <= $max_entry_bytes)) {
                     $stream = $entry->getStream();
                     if ($stream !== false) {
                         $extracted = fopen(
                             "php://temp/maxmemory:". 2 * 1024 * 1024, 'r+');
-                        fwrite($extracted, stream_get_contents($stream));
+                        $copied = stream_copy_to_stream($stream, $extracted, $max_entry_bytes + 1);
                         fclose($stream);
+                        if ($copied === false || $copied > $max_entry_bytes) {
+                            fclose($extracted);
+                            $extracted = false;
+                            continue;
+                        }
                         break;
                     }
                 }
@@ -381,7 +432,15 @@ class Thumb {
     }
 
     public function do_capture_img($source) {
-        $image = new Image($source);
+        $max_pixels = max(1, (int)$this->context->query_option('thumbnails.maxPixels', 40000000));
+        $max_image_bytes = max(1, (int)$this->context->query_option('thumbnails.maxImageBytes', 67108864));
+        if (is_string($source)) {
+            $source_size = @filesize($source);
+            if ($source_size === false || $source_size > $max_image_bytes) {
+                return false;
+            }
+        }
+        $image = new Image($source, $max_pixels, $max_image_bytes);
 
         $capture_data = fopen("php://temp/maxmemory:". 2 * 1024 * 1024, 'r+');
 
@@ -402,9 +461,17 @@ class Thumb {
             fclose($source);
         } else {
             // source is a path string
-            $input_file  = fopen($source, 'r');
-            stream_copy_to_stream($input_file, $capture_data);
+            $input_file = @fopen($source, 'rb');
+            if ($input_file === false) {
+                fclose($capture_data);
+                return false;
+            }
+            $copied = stream_copy_to_stream($input_file, $capture_data, $max_image_bytes + 1);
             fclose($input_file);
+            if ($copied === false || $copied > $max_image_bytes) {
+                fclose($capture_data);
+                return false;
+            }
             $is_valid = $image->set_source_data($capture_data);
         }
         fclose($capture_data);
@@ -433,21 +500,19 @@ class Thumb {
                 );
             }
         }
-        $image = new Image($this->source_path);
+        $max_pixels = max(1, (int)$this->context->query_option('thumbnails.maxPixels', 40000000));
+        $max_image_bytes = max(1, (int)$this->context->query_option('thumbnails.maxImageBytes', 67108864));
+        $image = new Image($this->source_path, $max_pixels, $max_image_bytes);
 
         // Allocate 2MiB, write it to /tmp if bigger
         $capture_data = fopen("php://temp/maxmemory:". 2 * 1024 * 1024, 'r+');
 
         $error = null;
-        $exit = Util::proc_open_cmdv($cmdv, $capture_data, $error);
+        $timeout = max(1, (int)$this->context->query_option('thumbnails.processTimeout', 30));
+        $exit = Util::proc_open_cmdv($cmdv, $capture_data, $error, $timeout, $max_image_bytes + 1);
 
         rewind($capture_data);
-        $magic = fread($capture_data, 3);
-        // Instead of parsing the child process' stderror stream for actual errors,
-        // making sure the stdout stream starts with the JPEG magic number is enough
-        $is_image = (!empty($magic)) ? (bin2hex($magic) === 'ffd8ff') : false;
-
-        if (!$is_image) {
+        if ($exit !== 0) {
             fclose($capture_data);
             throw new Exception($error);
         }
@@ -468,7 +533,8 @@ class Thumb {
         }
         $output = null;
         $error = null;
-        $exit = Util::proc_open_cmdv($cmdv, $output, $error);
+        $timeout = max(1, (int)$this->context->query_option('thumbnails.processTimeout', 30));
+        $exit = Util::proc_open_cmdv($cmdv, $output, $error, $timeout);
         if (empty($output) || !is_numeric($output) || is_infinite((float)$output)) {
             if (!empty($error) && strpos($error, 'misdetection possible') !== false) {
                 throw new Exception($error);
@@ -486,22 +552,7 @@ class Thumb {
     }
 
     public static function get_handlers_array($handler) {
-        /* Return an array of types of handlers, with $handler as its first element. */
-        $available = array_keys(self::HANDLED_TYPES);
-
-        // $key = array_search($handler, $available);
-        // if ($key !== false) {
-        //     unset($available[$key]);
-        //     array_unshift($available, $handler);
-        // }
-
-        $handlers[] = $handler;
-        foreach($available as $item) {
-            if ($item === $handler)
-                continue;
-            $handlers[] = $item;
-        }
-        return $handlers;
+        return array_key_exists($handler, self::HANDLED_TYPES) ? [$handler] : ['file'];
     }
 
     public static function type_to_handler($type) {
@@ -521,14 +572,18 @@ class Image {
     private $width;
     private $height;
     private $dest;
+    private $max_pixels;
+    private $max_bytes;
 
-    public function __construct($filename = null) {
+    public function __construct($filename = null, $max_pixels = 40000000, $max_bytes = 67108864) {
         $this->source_file = null;
         $this->source = null;
         $this->width = null;
         $this->height = null;
 
         $this->dest = null;
+        $this->max_pixels = $max_pixels;
+        $this->max_bytes = $max_bytes;
 
         $this->source_file = $filename;
     }
@@ -542,9 +597,18 @@ class Image {
         $this->release_dest();
 
         rewind($fp);
+        $data = stream_get_contents($fp, $this->max_bytes + 1);
+        if ($data === false || strlen($data) > $this->max_bytes) {
+            return false;
+        }
+        $dimensions = @getimagesizefromstring($data);
+        if (!is_array($dimensions) || empty($dimensions[0]) || empty($dimensions[1])
+            || ($dimensions[0] * $dimensions[1]) > $this->max_pixels) {
+            return false;
+        }
         try {
-            $this->source = @imagecreatefromstring(stream_get_contents($fp));
-        } catch (Exception $e) {
+            $this->source = @imagecreatefromstring($data);
+        } catch (Throwable $e) {
             $this->source = null;
             return false;
         }
@@ -555,7 +619,7 @@ class Image {
         $this->width = imagesx($this->source);
         $this->height = imagesy($this->source);
 
-        if (!$this->width || !$this->height) {
+        if (!$this->width || !$this->height || ($this->width * $this->height) > $this->max_pixels) {
             $this->release_source();
             $this->source_file = null;
             $this->width = null;
@@ -568,7 +632,7 @@ class Image {
     public function save_dest_webp($filename, $quality = 80) {
         if (!is_null($this->dest)) {
             @imagewebp($this->dest, $filename, $quality);
-            @chmod($filename, 0775);
+            @chmod($filename, 0644);
         }
     }
 
@@ -653,7 +717,7 @@ class Image {
             $exif_source_file = $this->source_file;
         }
 
-        $exif = exif_read_data($exif_source_file);
+        $exif = @exif_read_data($exif_source_file);
         switch (@$exif['Orientation']) {
             case 3:
                 $this->rotate(180);

@@ -17,4 +17,8 @@ class Session {
         $key = Session::$KEY_PREFIX . $key;
         return array_key_exists($key, $this->store) ? $this->store[$key] : $default;
     }
+
+    public function regenerate() {
+        return session_status() !== PHP_SESSION_ACTIVE || session_regenerate_id(true);
+    }
 }

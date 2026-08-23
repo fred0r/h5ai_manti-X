@@ -50,11 +50,13 @@ class Setup {
         $this->set('MIN_PHP_VERSION', MIN_PHP_VERSION);
         $this->set('PHP_ARCH', (PHP_INT_SIZE * 8) . '-bit');
 
-        $this->set('REQUEST_METHOD', $_SERVER['REQUEST_METHOD']);
-        $this->set('REQUEST_HREF', parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH));
-        $this->set('SCRIPT_NAME', $_SERVER['SCRIPT_NAME']);
-        $this->set('SERVER_SOFTWARE', $_SERVER['SERVER_SOFTWARE']);
-        $this->set('HTTP_USER_AGENT', $_SERVER['HTTP_USER_AGENT']);
+        $request_uri = (string)($_SERVER['REQUEST_URI'] ?? '/');
+        $request_href = parse_url($request_uri, PHP_URL_PATH);
+        $this->set('REQUEST_METHOD', (string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $this->set('REQUEST_HREF', is_string($request_href) ? $request_href : '/');
+        $this->set('SCRIPT_NAME', (string)($_SERVER['SCRIPT_NAME'] ?? '/_h5ai/public/index.php'));
+        $this->set('SERVER_SOFTWARE', (string)($_SERVER['SERVER_SOFTWARE'] ?? 'unknown'));
+        $this->set('HTTP_USER_AGENT', (string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
     }
 
     private function add_php_checks() {
@@ -124,22 +126,12 @@ class Setup {
         $cmds_cache_path = Util::normalize_path($this->get('CACHE_PRV_PATH') . '/cmds.json', false);
 
         $cmds = Json::load($cmds_cache_path);
+        if (!is_array($cmds)) {
+            $cmds = [];
+        }
         if (sizeof($cmds) === 0 || $this->refresh) {
-            $cmds['command'] = Util::exec_0('command -v command');
-            $cmds['which'] = Util::exec_0('which which') || Util::exec_0('which which.exe');
-            $cmds['where'] = Util::exec_0('where where.exe');
-
-            $cmd = false;
-            if ($cmds['command']) {
-                $cmd = 'command -v';
-            } elseif ($cmds['which']) {
-                $cmd = 'which';
-            } elseif ($cmds['where']) {
-                $cmd = 'where';
-            }
-
             foreach (['avconv', 'avprobe', 'convert', 'du', 'ffmpeg', 'ffprobe', 'gm', 'tar', 'zip'] as $c) {
-                $cmds[$c] = ($cmd !== false) && (Util::exec_0($cmd . ' ' . $c) || Util::exec_0($cmd . ' ' . $c . '.exe'));
+                $cmds[$c] = Util::command_exists($c);
             }
 
             Json::save($cmds_cache_path, $cmds);
